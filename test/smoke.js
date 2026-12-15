@@ -32,7 +32,8 @@ async function main() {
   results.push(['index references transport.js', idx.text.includes('transport.js')]);
   results.push(['index has no static socket.io tag', !idx.text.includes('/socket.io/socket.io.js')]);
   results.push(['index has profile modal markup', idx.text.includes('profile-overlay')]);
-  const files = ['/transport.js', '/app.js', '/style.css', '/socket.io/socket.io.js'];
+  results.push(['index has emoji picker markup', idx.text.includes('emoji-picker')]);
+  const files = ['/transport.js', '/emoji.js', '/app.js', '/style.css', '/socket.io/socket.io.js'];
   for (const f of files) {
     const r = await get(f);
     results.push([`${f} serves`, r.status === 200 && r.text.length > 0]);

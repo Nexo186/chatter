@@ -189,6 +189,12 @@ async function main() {
     await waitFor(() => ev2.presence.some((p) => p.hues && p.hues.Poller === 42))
   );
 
+  t1.emit('message', { text: '🎨 poll emoji 😀' });
+  check(
+    'poll: emoji message roundtrips exactly',
+    await waitFor(() => ev2.messages.some((m) => m.text === '🎨 poll emoji 😀'))
+  );
+
   const out = await new Promise((r) => t1.emit('logout', { token: reg.token }, r));
   check('poll: logout acks ok', out.ok === true);
 

@@ -520,6 +520,33 @@ async function main() {
   ).json();
   check('REST update profile works', restProfSave.ok === true && restProfSave.hue === 300);
 
+  /* --- Emoji (rendered with Twemoji) --- */
+  const emoSeen = await new Promise((r) => {
+    const h = (m) => { if (m.text === '🚀 launch 🎉') { b2.off('message', h); r(m); } };
+    b2.on('message', h);
+    a2.emit('message', '🚀 launch 🎉');
+  });
+  check('emoji: socket roundtrip preserves emoji', typeof emoSeen.id === 'number' && emoSeen.text === '🚀 launch 🎉');
+
+  const restEmo = await (
+    await fetch(`${URL}/api/message`, {
+      method: 'POST',
+      headers: hdrs,
+      body: JSON.stringify({ token: restReg.token, room: 'General', text: 'emoji ✅👨‍👩‍👧‍👦' })
+    })
+  ).json();
+  check('emoji: REST post with emoji works', restEmo.ok === true && typeof restEmo.id === 'number');
+
+  const restEmoPoll = await (
+    await fetch(`${URL}/api/poll?token=${restReg.token}&room=General&sinceId=0&sinceTime=0&typing=0`)
+  ).json();
+  check('emoji: poll returns exact emoji text', restEmoPoll.ok === true && restEmoPoll.messages.some((m) => m.text === 'emoji ✅👨‍👩‍👧‍👦'));
+
+  const emoEditedSeen = once(b2, 'message-edited');
+  const emoEdit = await new Promise((r) => a2.emit('edit-message', { id: emoSeen.id, text: '🚀 v2 🎉' }, r));
+  const emoEditEvt = await emoEditedSeen;
+  check('emoji: edit broadcasts exact emoji text', emoEdit.ok === true && emoEditEvt.id === emoSeen.id && emoEditEvt.text === '🚀 v2 🎉');
+
   /* --- Rate limiting: message flood --- */
   await emitAck(a2, 'join', { token: reg1.token, room: 'General' });
   const floodSeen = [];

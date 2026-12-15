@@ -21,6 +21,7 @@ Chatter is a modern chat product for communities, teams and friends: rooms, dire
 - Public rooms — create one simply by joining its name
 - Direct messages between accounts, private by server enforcement
 - Realtime delivery with live presence list and typing indicators
+- Emoji — built-in picker, rendered with open-source Twemoji (CC-BY 4.0)
 - Edit and delete your own messages; full history survives restarts
 
 ### Sharing
@@ -55,13 +56,13 @@ On Windows: `run.bat`. Requires Node 22+ (uses the built-in `node:sqlite`). Data
 
 ## Quality
 
-146 automated checks across four suites — run them with `test.bat`:
+153 automated checks across four suites — run them with `test.bat`:
 
 | Suite | Coverage |
 |---|---|
-| `test/e2e.js` | Full socket flow + REST API parity (110) |
-| `test/poll-transport.js` | Polling client against a live server (22) |
-| `test/smoke.js` | Static assets + capabilities endpoint (11) |
+| `test/e2e.js` | Full socket flow + REST API parity (114) |
+| `test/poll-transport.js` | Polling client against a live server (23) |
+| `test/smoke.js` | Static assets + capabilities endpoint (13) |
 | `test/vercel-mode.js` | Serverless mode detection (3) |
 
 ## How it works
@@ -71,7 +72,7 @@ One codebase, two transports. The client asks `GET /api/capabilities` and picks 
 - **Self-hosted** — Express + Socket.io + SQLite: instant WebSockets, zero config.
 - **Serverless (Vercel)** — a single function (`api/index.js`), REST + 2s polling, Turso/libSQL for cloud persistence, Vercel Blob for uploads.
 
-Message payloads are identical in both modes, and the parity is covered by tests. The frontend is dependency-free vanilla JS.
+Message payloads are identical in both modes, and the parity is covered by tests. The frontend is dependency-free vanilla JS. Emoji artwork comes from [Twemoji](https://github.com/jdecked/twemoji), the open-source emoji set ([CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
 ## Configuration (self-hosting)
 

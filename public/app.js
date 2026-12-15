@@ -370,14 +370,14 @@ function addSystemLine(text) {
   if (empty) empty.remove();
   const div = document.createElement('div');
   div.className = 'msg system';
-  div.textContent = text;
+  EmojiKit.render(div, text);
   messagesEl.appendChild(div);
   scrollDown();
 }
 
 function fillBubble(bubble, msg) {
   bubble.replaceChildren();
-  if (msg.text) bubble.appendChild(document.createTextNode(msg.text));
+  if (msg.text) EmojiKit.render(bubble, msg.text);
   if (msg.file) bubble.appendChild(renderFile(msg.file));
 }
 
@@ -746,6 +746,7 @@ composer.addEventListener('submit', (e) => {
     clearTimeout(typingFlagTimer);
     socket.emit('typing', false);
   }
+  closeEmojiPicker();
   msgInput.focus();
 });
 
@@ -800,6 +801,43 @@ messagesEl.addEventListener('drop', (e) => {
   if (files && files.length) uploadAndSend(files[0]);
 });
 
+/* ---------- Emoji ---------- */
+
+const emojiBtn = $('emoji-btn');
+const emojiPicker = $('emoji-picker');
+let emojiMounted = false;
+
+function closeEmojiPicker() {
+  emojiPicker.hidden = true;
+  emojiBtn.setAttribute('aria-expanded', 'false');
+}
+
+function insertEmoji(ch) {
+  const ta = msgInput;
+  const start = ta.selectionStart ?? ta.value.length;
+  const end = ta.selectionEnd ?? start;
+  ta.value = ta.value.slice(0, start) + ch + ta.value.slice(end);
+  const pos = start + ch.length;
+  ta.setSelectionRange(pos, pos);
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  ta.focus();
+}
+
+emojiBtn.addEventListener('click', () => {
+  const willOpen = emojiPicker.hidden;
+  if (willOpen && !emojiMounted) {
+    emojiMounted = true;
+    EmojiKit.fillPicker(emojiPicker, insertEmoji);
+  }
+  emojiPicker.hidden = !willOpen;
+  emojiBtn.setAttribute('aria-expanded', String(willOpen));
+});
+
+document.addEventListener('click', (e) => {
+  if (emojiPicker.hidden) return;
+  if (!emojiPicker.contains(e.target) && !emojiBtn.contains(e.target)) closeEmojiPicker();
+});
+
 /* ---------- Profile ---------- */
 
 const profileOverlay = $('profile-overlay');
@@ -823,8 +861,9 @@ function huePreview(h) {
 }
 
 function showBio(text) {
+  profileBio.replaceChildren();
   if (text) {
-    profileBio.textContent = text;
+    EmojiKit.render(profileBio, text);
     profileBio.classList.remove('empty');
   } else {
     profileBio.textContent = 'No bio yet.';
@@ -1071,7 +1110,8 @@ menuBtn.addEventListener('click', () => setSidebar(!sidebar.classList.contains('
 backdrop.addEventListener('click', () => setSidebar(false));
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (!profileOverlay.hidden) closeProfile();
+  if (!emojiPicker.hidden) closeEmojiPicker();
+  else if (!profileOverlay.hidden) closeProfile();
   else if (!settingsOverlay.hidden) closeSettings();
   else setSidebar(false);
 });
