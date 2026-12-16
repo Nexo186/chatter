@@ -6,3 +6,11 @@ chat.db
 chat.db-shm
 chat.db-wal
 URL.txt
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+auth-debug.log*
+storage-debug.log*
+ui-debug.log*
+service-account*.json
+firebase-adminsdk*.json

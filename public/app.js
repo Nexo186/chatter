@@ -6,12 +6,18 @@ function on(event, handler) {
   else pendingSocketHandlers.push([event, handler]);
 }
 
-createChatTransport().then((transport) => {
-  socket = transport;
-  pendingSocketHandlers.forEach(([event, handler]) => socket.on(event, handler));
-  pendingSocketHandlers.length = 0;
-  if (transport.start) transport.start();
-});
+createChatTransport()
+  .then((transport) => {
+    socket = transport;
+    pendingSocketHandlers.forEach(([event, handler]) => socket.on(event, handler));
+    pendingSocketHandlers.length = 0;
+    if (transport.start) transport.start();
+  })
+  .catch((err) => {
+    console.error(err);
+    const el = document.getElementById('join-error');
+    if (el) el.textContent = 'Could not connect — check the Firebase config in public/firebase-config.js.';
+  });
 
 const $ = (id) => document.getElementById(id);
 const welcome = $('welcome');
@@ -51,7 +57,7 @@ const meAvatar = $('me-avatar');
 
 let mode = 'login';
 let selectedRoom = 'General';
-let state = { username: '', room: '', guest: true, token: null, dmWith: null };
+let state = { username: '', room: '', guest: true, dmWith: null };
 let typingFlagOn = false;
 let typingFlagTimer = null;
 const remoteTyping = new Map();
@@ -103,11 +109,11 @@ function beep() {
   } catch {}
 }
 
-let lastSeenId = 0;
+let seenIds = new Set();
 
 function trackMessage(msg) {
-  if (typeof msg.id !== 'number' || msg.id <= lastSeenId) return;
-  lastSeenId = msg.id;
+  if (!msg || !msg.id || seenIds.has(msg.id)) return;
+  seenIds.add(msg.id);
   if (prefs.sound && !msg.system && msg.username !== state.username) beep();
 }
 
@@ -162,18 +168,10 @@ function renderFile(file) {
 }
 
 async function uploadAndSend(file) {
-  if (!file || !state.room) return;
+  if (!file || !state.room || !socket) return;
   attachBtn.disabled = true;
   try {
-    const res = await fetch(`/api/upload?name=${encodeURIComponent(file.name)}`, {
-      method: 'POST',
-      body: file
-    });
-    const info = await res.json().catch(() => ({}));
-    if (!res.ok || !info.ok) {
-      alert(info.error || 'Upload failed.');
-      return;
-    }
+    const info = await socket.uploadFile(file);
     const text = msgInput.value.trim();
     socket.emit('message', {
       text,
@@ -182,22 +180,19 @@ async function uploadAndSend(file) {
     msgInput.value = '';
     msgInput.style.height = 'auto';
     msgInput.focus();
-  } catch {
-    alert('Upload failed.');
+  } catch (e) {
+    alert((e && e.message) || 'Upload failed.');
   } finally {
     attachBtn.disabled = false;
   }
 }
 
-function saveSession(token, username) {
-  localStorage.setItem('chatter.token', token);
+function saveSession(username) {
   localStorage.setItem('chatter.username', username);
-  state.token = token;
 }
 
 function clearSession() {
-  localStorage.removeItem('chatter.token');
-  state.token = null;
+  localStorage.removeItem('chatter.token'); // legacy pre-Firebase key
 }
 
 /* ---------- Welcome screen ---------- */
@@ -267,8 +262,8 @@ joinForm.addEventListener('submit', (e) => {
   if (mode === 'login') {
     socket.emit('login', { username, password }, (res) => {
       if (!res.ok) { joinError.textContent = res.error; return; }
-      saveSession(res.token, res.username);
-      join({ token: res.token, room });
+      saveSession(res.username);
+      join({ room });
     });
     return;
   }
@@ -277,8 +272,8 @@ joinForm.addEventListener('submit', (e) => {
   if (password !== pass2Input.value) { joinError.textContent = 'Passwords do not match.'; return; }
   socket.emit('register', { username, password, confirm: password }, (res) => {
     if (!res.ok) { joinError.textContent = res.error; return; }
-    saveSession(res.token, res.username);
-    join({ token: res.token, room });
+    saveSession(res.username);
+    join({ room });
   });
 });
 
@@ -293,7 +288,6 @@ function join(creds, onFail) {
       username: res.username,
       room: res.room,
       guest: res.guest,
-      token: creds.token || state.token,
       dmWith: res.dmWith || null
     };
     localStorage.setItem('chatter.room', res.room);
@@ -305,21 +299,14 @@ function join(creds, onFail) {
 /* ---------- Session restore ---------- */
 
 on('connect', () => {
-  const token = localStorage.getItem('chatter.token');
-  if (!token) {
-    socket.emit('get-rooms', renderChips);
-    return;
-  }
-  socket.emit('auth', { token }, (res) => {
-    if (!res.ok) {
-      clearSession();
+  if (state.username && chat.classList.contains('active')) return;
+  socket.emit('auth', {}, (res) => {
+    if (!res || !res.ok) {
       socket.emit('get-rooms', renderChips);
       return;
     }
     const room = localStorage.getItem('chatter.room') || 'General';
-    state.token = token;
-    join({ token, room }, (error) => {
-      clearSession();
+    join({ room }, (error) => {
       showWelcome(error);
       socket.emit('get-rooms', renderChips);
     });
@@ -339,9 +326,9 @@ function enterChat(res) {
 
   messagesEl.innerHTML = '';
   if (!res.history.length) showEmpty();
-  lastSeenId = 0;
+  seenIds = new Set();
   res.history.forEach((m) => {
-    if (typeof m.id === 'number' && m.id > lastSeenId) lastSeenId = m.id;
+    if (m.id) seenIds.add(m.id);
     addMessage(m);
   });
 
@@ -516,7 +503,7 @@ function addMessage(msg) {
     return;
   }
 
-  if (typeof msg.id === 'number') {
+  if (msg.id) {
     const existing = messagesEl.querySelector(`[data-id="${msg.id}"]`);
     if (existing && existing._msg) {
       existing._msg.text = msg.text;
@@ -540,7 +527,7 @@ function addMessage(msg) {
 
   const row = document.createElement('div');
   row.className = 'msg' + (mine ? ' mine' : '');
-  if (typeof msg.id === 'number') row.dataset.id = msg.id;
+  if (msg.id) row.dataset.id = msg.id;
   row._msg = msg;
 
   const avatar = document.createElement('span');
@@ -559,7 +546,7 @@ function addMessage(msg) {
   when.textContent = timeOf(msg.time);
   meta.append(who, when);
   if (msg.edited) ensureEdited(meta);
-  if (mine && typeof msg.id === 'number') addActions(meta, row, msg);
+  if (mine && msg.id) addActions(meta, row, msg);
 
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
@@ -605,7 +592,7 @@ function renderRoomList(rooms) {
 
 function switchRoom(room) {
   if (room === state.room) return;
-  const creds = state.token ? { token: state.token, room } : { username: state.username, room };
+  const creds = state.guest ? { username: state.username, room } : { room };
   join(creds, (error) => alert(error));
 }
 
@@ -642,13 +629,13 @@ function renderDmList(rows) {
 }
 
 function refreshDms() {
-  if (!state.token) { renderDmList([]); return; }
-  socket.emit('get-dms', { token: state.token }, renderDmList);
+  if (state.guest) { renderDmList([]); return; }
+  socket.emit('get-dms', {}, renderDmList);
 }
 
 function openDm(withUser) {
   if (withUser === state.username) return;
-  if (!state.token) {
+  if (state.guest) {
     alert('Log in to use direct messages.');
     return;
   }
@@ -656,7 +643,7 @@ function openDm(withUser) {
 }
 
 addDmBtn.addEventListener('click', () => {
-  if (!state.token) {
+  if (state.guest) {
     alert('Log in to use direct messages.');
     return;
   }
@@ -888,7 +875,7 @@ function openProfile(username) {
   socket.emit('get-profile', { username }, (res) => {
     if (!res || !res.ok || profileOverlay.hidden) return;
     const mine = res.username === state.username;
-    const editable = mine && res.isAccount && Boolean(state.token);
+    const editable = mine && res.isAccount && !state.guest;
     viewingProfile = { username: res.username, mine, isAccount: res.isAccount };
     profileName.textContent = res.username;
     profileKind.textContent = res.isAccount ? 'Account' : 'Guest';
@@ -925,14 +912,14 @@ profileHue.addEventListener('input', () => huePreview(Number(profileHue.value)))
 profileSave.addEventListener('click', () => {
   profileMsg.classList.remove('ok');
   profileMsg.textContent = '';
-  if (!socket || !state.token) {
+  if (!socket || state.guest) {
     profileMsg.textContent = 'Not logged in.';
     return;
   }
   const bio = profileBioInput.value;
   const hue = Number(profileHue.value);
   profileSave.disabled = true;
-  socket.emit('update-profile', { token: state.token, bio, hue }, (res) => {
+  socket.emit('update-profile', { bio, hue }, (res) => {
     profileSave.disabled = false;
     if (!res || !res.ok) {
       profileMsg.textContent = (res && res.error) || 'Request failed.';
@@ -982,7 +969,7 @@ const setSound = $('set-sound');
 
 function openSettings() {
   const hasUser = Boolean(state.username);
-  const isAccount = hasUser && !state.guest && Boolean(state.token);
+  const isAccount = hasUser && !state.guest;
   setNameEl.textContent = hasUser ? state.username : 'Not signed in';
   setKind.textContent = hasUser ? (state.guest ? 'Guest' : 'Account') : '';
   if (hasUser) fillAvatar(setAvatar, state.username);
@@ -1061,7 +1048,7 @@ setPwSave.addEventListener('click', () => {
     return;
   }
   setPwSave.disabled = true;
-  socket.emit('change-password', { token: state.token, current, next, confirm: confirmPw }, (res) => {
+  socket.emit('change-password', { current, next, confirm: confirmPw }, (res) => {
     setPwSave.disabled = false;
     if (!res || !res.ok) {
       setPwMsg.textContent = (res && res.error) || 'Request failed.';
@@ -1092,12 +1079,8 @@ function setSidebar(open) {
 }
 
 function doLeave() {
-  const token = localStorage.getItem('chatter.token');
-  if (token && socket) {
-    socket.emit('logout', { token }, () => {
-      clearSession();
-      location.reload();
-    });
+  if (socket) {
+    socket.emit('logout', {}, () => location.reload());
   } else {
     location.reload();
   }

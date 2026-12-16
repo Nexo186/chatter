@@ -1,0 +1,222 @@
+rules_version = '2';
+
+// Chatter security rules — this file replaces the old server-side authorization
+// (ownership checks, DM privacy, validation, flood spacing) now that clients
+// talk to Firebase directly. Data model:
+//   usernames/{usernameLower}            account name claims (guest names are NOT claimed here)
+//   users/{uid}                          profile doc per auth user (accounts + guests)
+//   rooms/{roomId}                       public room or DM (roomId: lower name, or dm:a:b)
+//   rooms/{roomId}/messages/{msgId}      chat messages
+//   rooms/{roomId}/presence/{lower}      ephemeral presence + typing (45s freshness window)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function myProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isAccount() {
+      return signedIn() && myProfile().data.guest == false;
+    }
+
+    function claimUid(lower) {
+      return get(/databases/$(database)/documents/usernames/$(lower)).data.uid;
+    }
+
+    // NOTE: Firestore rules && / || do NOT short-circuit past errors, so all
+    // field-access guards below use ternaries (only the chosen branch runs).
+    function isParticipant(room) {
+      return room.type == 'dm'
+        ? (claimUid(room.participants[0]) == request.auth.uid
+           || claimUid(room.participants[1]) == request.auth.uid)
+        : false;
+    }
+
+    function roomAccess(roomId) {
+      let room = get(/databases/$(database)/documents/rooms/$(roomId)).data;
+      return room.type == 'public' ? true : isParticipant(room);
+    }
+
+    function validHue(v) {
+      return v == null || (v is int && v >= 0 && v <= 359);
+    }
+
+    function validText(t) {
+      return t is string && t.size() <= 2000;
+    }
+
+    function validFile(f) {
+      return f == null ? true : (
+        f is map
+        && f.keys().hasOnly(['url', 'name', 'size', 'type'])
+        && f.url is string
+        && f.url.matches('.*/v0/b/[^/]+/o/uploads%2F' + request.auth.uid + '%2F[0-9a-f]{24}\\.[a-z0-9]+.*')
+        && f.name is string && f.name.size() <= 480
+        && f.size is int && f.size >= 0 && f.size <= 4194304
+        && f.type in [
+          'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/x-icon',
+          'application/pdf', 'text/plain', 'text/markdown', 'text/csv', 'application/json',
+          'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          'application/zip', 'application/vnd.rar', 'application/x-7z-compressed',
+          'application/x-tar', 'application/gzip',
+          'audio/mpeg', 'audio/wav', 'audio/ogg', 'video/mp4', 'video/webm', 'video/quicktime',
+          'application/octet-stream'
+        ]
+      );
+    }
+
+    // ~15 messages / 5s, enforced by requiring the sender's lastMsgAt stamp to
+    // land in the same transaction/batch as the message (getAfter) and be at
+    // least 334ms after the previous stamp. See MIGRATION notes in README.
+    function spacingOk() {
+      let prev = myProfile().data.lastMsgAt;
+      return (prev == null || prev <= request.time - duration.value(334, 'ms'))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastMsgAt == request.time;
+    }
+
+    /* ---------- Account name claims ---------- */
+    match /usernames/{lower} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['username', 'usernameLower', 'uid'])
+        && request.resource.data.usernameLower == lower
+        && request.resource.data.username.lower() == lower
+        && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    /* ---------- Profiles ---------- */
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['username', 'usernameLower', 'guest', 'bio', 'hue', 'lastMsgAt'])
+        && request.resource.data.usernameLower == request.resource.data.username.lower()
+        && request.resource.data.guest is bool
+        && request.resource.data.bio is string && request.resource.data.bio.size() <= 480
+        && validHue(request.resource.data.hue)
+        && request.resource.data.lastMsgAt == null;
+      allow update: if signedIn()
+        && uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['bio', 'hue', 'lastMsgAt', 'username', 'usernameLower'])
+        && request.resource.data.bio is string && request.resource.data.bio.size() <= 480
+        && validHue(request.resource.data.hue)
+        && request.resource.data.usernameLower == request.resource.data.username.lower()
+        && (resource.data.guest == true
+            || (request.resource.data.username == resource.data.username
+                && request.resource.data.usernameLower == resource.data.usernameLower));
+
+      // Per-user DM index (users/{uid}/dms/{otherLower}). Listing DMs by
+      // querying rooms with participant-dependent rules is not statically
+      // provable and Firestore rejects it, hence this index.
+      match /dms/{otherLower} {
+        allow read: if signedIn() && uid == request.auth.uid;
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['room', 'with'])
+          && request.resource.data.room is string
+          && request.resource.data.with is string
+          && (uid == request.auth.uid
+              || isParticipant(get(/databases/$(database)/documents/rooms/$(request.resource.data.room)).data));
+        allow update: if signedIn() && uid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['room', 'with']);
+        allow delete: if signedIn() && uid == request.auth.uid;
+      }
+      allow delete: if false;
+    }
+
+    /* ---------- Rooms ---------- */
+    match /rooms/{roomId} {
+      // resource==null guard: transactional existence checks read missing docs.
+      allow read: if signedIn() && (resource == null ? true : (resource.data.type == 'public' ? true : isParticipant(resource.data)));
+
+      allow create: if signedIn()
+        && request.resource.data.createdAt == request.time
+        && (
+          request.resource.data.type == 'public'
+          ? (request.resource.data.keys().hasOnly(['name', 'type', 'createdAt'])
+            && request.resource.data.name.lower() == roomId)
+          : (request.resource.data.keys().hasOnly(['type', 'participants', 'participantNames', 'createdAt'])
+            && request.resource.data.participants.size() == 2
+            && request.resource.data.participants[0] != request.resource.data.participants[1]
+            && request.resource.data.participants[0] < request.resource.data.participants[1]
+            && roomId == 'dm:' + request.resource.data.participants[0] + ':' + request.resource.data.participants[1]
+            && isAccount()
+            && myProfile().data.usernameLower in request.resource.data.participants)
+        );
+      allow update, delete: if false;
+
+      /* ---------- Messages ---------- */
+      match /messages/{msgId} {
+        allow read: if signedIn() && roomAccess(roomId);
+
+        allow create: if signedIn()
+          && roomAccess(roomId)
+          && request.resource.data.keys().hasOnly(['username', 'uid', 'text', 'file', 'hue', 'editedAt', 'createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.username == myProfile().data.username
+          && validText(request.resource.data.text)
+          && (request.resource.data.text.size() > 0 || validFile(request.resource.data.file))
+          && validFile(request.resource.data.file)
+          && request.resource.data.hue == myProfile().data.hue
+          && request.resource.data.editedAt == null
+          && request.resource.data.createdAt == request.time
+          && spacingOk();
+
+        allow update: if signedIn()
+          && resource.data.uid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
+          && validText(request.resource.data.text)
+          && request.resource.data.text.size() > 0
+          && request.resource.data.editedAt == request.time;
+
+        allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      }
+
+      /* ---------- Presence ---------- */
+      match /presence/{pid} {
+        allow read: if signedIn() && roomAccess(roomId);
+
+        allow create: if signedIn()
+          && roomAccess(roomId)
+          && request.resource.data.keys().hasOnly(['username', 'usernameLower', 'uid', 'account', 'hue', 'typing', 'updatedAt'])
+          && request.resource.data.usernameLower == pid
+          && request.resource.data.username.lower() == pid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.updatedAt == request.time
+          && validHue(request.resource.data.hue)
+          && request.resource.data.typing is bool;
+
+        // Own presence heartbeat/typing, or an account taking over a guest's
+        // presence slot under the same name (the old forced-rename behavior).
+        allow update: if signedIn()
+          && roomAccess(roomId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['typing', 'updatedAt', 'hue', 'uid', 'account', 'username', 'usernameLower'])
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.usernameLower == pid
+          && validHue(request.resource.data.hue)
+          && (
+            resource.data.uid == request.auth.uid
+            || (isAccount()
+                && resource.data.account == false
+                && request.resource.data.uid == request.auth.uid
+                && request.resource.data.account == true)
+          );
+
+        allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

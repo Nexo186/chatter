@@ -1,22 +1,21 @@
 {
   "name": "chat-app",
   "version": "1.0.0",
-  "description": "Lightweight realtime chat app",
-  "main": "server.js",
+  "description": "Lightweight realtime chat app (Firebase backend)",
+  "private": true,
   "engines": {
-    "node": ">=22"
+    "node": ">=18"
   },
   "scripts": {
-    "start": "node server.js",
-    "test": "node test/e2e.js"
-  },
-  "dependencies": {
-    "@libsql/client": "^0.18.0",
-    "@vercel/blob": "^2.8.2",
-    "express": "^4.21.2",
-    "socket.io": "^4.8.1"
+    "dev": "firebase emulators:start --project demo-chatter --only auth,firestore,storage",
+    "serve": "node scripts/dev-server.js",
+    "test": "firebase emulators:exec --project demo-chatter --only auth,firestore,storage \"node test/all-firebase.js\"",
+    "test:smoke": "node test/smoke.js"
   },
   "devDependencies": {
-    "socket.io-client": "^4.8.4"
+    "@firebase/rules-unit-testing": "^3.0.4",
+    "firebase": "^10.14.1",
+    "firebase-admin": "^12.7.0",
+    "firebase-tools": "^13.35.1"
   }
 }

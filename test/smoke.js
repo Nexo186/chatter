@@ -1,53 +1,52 @@
-const { spawn } = require('child_process');
-const path = require('path');
-const os = require('os');
+/* Static smoke suite: serves public/ with a tiny in-test static server and
+   verifies the Firebase-era frontend assets (no backend endpoints remain). */
+const http = require('http');
 const fs = require('fs');
+const path = require('path');
 
-const PORT = 3200;
-const URL = `http://localhost:${PORT}`;
-const DB = path.join(os.tmpdir(), `smoke-${Date.now()}.db`);
+const PORT = 3201;
+const BASE = `http://localhost:${PORT}`;
+const PUBLIC = path.join(__dirname, '..', 'public');
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 
-const server = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
-  env: { ...process.env, PORT: String(PORT), CHAT_DB: DB },
-  stdio: ['ignore', 'pipe', 'pipe']
+const server = http.createServer((req, res) => {
+  const urlPath = decodeURIComponent(new URL(req.url || '/', 'http://x').pathname);
+  const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+  const file = path.resolve(PUBLIC, rel);
+  if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    res.statusCode = 404;
+    return res.end('not found');
+  }
+  res.setHeader('Content-Type', MIME[path.extname(file)] || 'application/octet-stream');
+  fs.createReadStream(file).pipe(res);
 });
-server.stdout.on('data', (d) => process.stdout.write(`[server] ${d}`));
-server.stderr.on('data', (d) => process.stderr.write(`[server] ${d}`));
 
 function get(u) {
-  return fetch(`${URL}${u}`).then(async (r) => ({ status: r.status, text: await r.text() }));
+  return fetch(BASE + u).then(async (r) => ({ status: r.status, text: await r.text() }));
 }
 
 async function main() {
-  for (let i = 0; i < 50; i++) {
-    try {
-      const r = await fetch(`${URL}/`);
-      if (r.ok) break;
-    } catch {}
-    await new Promise((r) => setTimeout(r, 200));
-  }
+  await new Promise((r) => server.listen(PORT, r));
   const results = [];
   const idx = await get('/');
   results.push(['index serves', idx.status === 200]);
   results.push(['index references transport.js', idx.text.includes('transport.js')]);
-  results.push(['index has no static socket.io tag', !idx.text.includes('/socket.io/socket.io.js')]);
+  results.push(['index references firebase-config.js', idx.text.includes('firebase-config.js')]);
+  results.push(['index has no socket.io tag', !idx.text.includes('/socket.io/socket.io.js')]);
+  results.push(['index has no backend api calls', !idx.text.includes('/api/')]);
   results.push(['index has profile modal markup', idx.text.includes('profile-overlay')]);
   results.push(['index has emoji picker markup', idx.text.includes('emoji-picker')]);
-  const files = ['/transport.js', '/emoji.js', '/app.js', '/style.css', '/socket.io/socket.io.js'];
+  const files = ['/transport.js', '/firebase-config.js', '/emoji.js', '/app.js', '/style.css'];
   for (const f of files) {
     const r = await get(f);
     results.push([`${f} serves`, r.status === 200 && r.text.length > 0]);
   }
-  const caps = await (await fetch(`${URL}/api/capabilities`)).json();
-  results.push(['capabilities local: sockets true', caps.ok === true && caps.sockets === true]);
-  const notFound = await fetch(`${URL}/api/nope`);
-  results.push(['unknown api route 404s', notFound.status === 404]);
-  const rooms = await (await fetch(`${URL}/api/rooms`)).json();
-  results.push(['GET /api/rooms works', rooms.ok === true && Array.isArray(rooms.rooms)]);
+  const api = await get('/api/capabilities');
+  results.push(['old backend endpoint 404s', api.status === 404]);
+  const traversal = await get('/../firestore.rules');
+  results.push(['path traversal outside public/ blocked', traversal.status === 404]);
 
-  server.kill();
-  try { fs.unlinkSync(DB); } catch {}
-
+  server.close();
   let failed = 0;
   for (const [name, ok] of results) {
     console.log(`${ok ? 'PASS' : 'FAIL'} - ${name}`);
@@ -59,6 +58,6 @@ async function main() {
 
 main().catch((e) => {
   console.error(e);
-  server.kill();
+  server.close();
   process.exit(1);
 });
