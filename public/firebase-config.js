@@ -1,16 +1,13 @@
-/* Firebase project config for Chatter.
-   1. Create/select a project at console.firebase.google.com
-   2. Enable Authentication (Email/Password + Anonymous), Firestore, Storage
-   3. Project settings -> "Your apps" -> Web app -> register -> paste the
-      firebaseConfig values below, then deploy firestore.rules / storage.rules
-      (`firebase deploy --only firestore:storage`).
-   On localhost with the placeholder values the app talks to the Firebase
-   emulator suite instead (see `npm run dev`). */
+/* Firebase project config for Chatter (project: chatter-8cbc2).
+   The web apiKey below is a public identifier, not a secret — access is
+   protected by firestore.rules. Local emulator development: run
+   `npm run dev`, then open the app with ?emu=1 (or temporarily set
+   useEmulator: true here) so it talks to the emulators instead. */
 window.FIREBASE_CONFIG = {
-  apiKey: 'YOUR_API_KEY',
-  authDomain: 'YOUR_PROJECT_ID.firebaseapp.com',
-  projectId: 'YOUR_PROJECT_ID',
-  storageBucket: 'YOUR_PROJECT_ID.appspot.com',
-  messagingSenderId: 'YOUR_SENDER_ID',
-  appId: 'YOUR_APP_ID'
+  apiKey: 'AIzaSyAc_OTM9ZpyBE_LN5I4xlqEUAec7Si9j_s',
+  authDomain: 'chatter-8cbc2.firebaseapp.com',
+  projectId: 'chatter-8cbc2',
+  storageBucket: 'chatter-8cbc2.firebasestorage.app',
+  messagingSenderId: '679947299658',
+  appId: '1:679947299658:web:8e0161a6f19a920dafefb3'
 };

@@ -68,7 +68,9 @@
       }
       throw new Error('Firebase is not configured yet — fill in public/firebase-config.js');
     }
-    return { config: cfg, emulator: cfg.projectId === 'demo-chatter' };
+    const emuParam = typeof (window.location && window.location.search) === 'string'
+      && new URLSearchParams(window.location.search).has('emu');
+    return { config: cfg, emulator: cfg.projectId === 'demo-chatter' || cfg.useEmulator === true || emuParam };
   }
 
   function createBus() {
