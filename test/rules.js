@@ -96,22 +96,24 @@ async function main() {
   const foreign = postBatch(aDb, 'alice-uid', {
     doc: {
       username: 'Alice', uid: 'alice-uid', text: '', hue: 210, editedAt: null, createdAt: serverTimestamp(),
-      file: { url: 'https://evil.example.com/x.png', name: 'x.png', size: 1, type: 'image/png' }
+      file: { url: 'firestore://files/nope', fileId: 'nope', name: 'x.png', size: 1, type: 'image/png' }
     }
   }, 'alice-uid');
   await expectFail('foreign url attachment rejected', foreign.promise);
 
   await new Promise((r) => setTimeout(r, 400)); // spacing window from first stamp
-  const blobMsg = postBatch(aDb, 'alice-uid', {
+  await expectOk('own file doc create succeeds', setDoc(doc(aDb, 'files', 'testfile1'), {
+    name: 'x.png', size: 10, type: 'image/png', uid: 'alice-uid', chunks: 1, createdAt: serverTimestamp()
+  }));
+  await expectOk('own chunk create succeeds', setDoc(doc(aDb, 'files', 'testfile1', 'chunks', '0'), { index: 0, data: 'aGVsbG8=' }));
+  await expectFail('chunk create by non-owner rejected', setDoc(doc(bDb, 'files', 'testfile1', 'chunks', '0'), { index: 0, data: 'aGVsbG8=' }));
+  const fileMsg = postBatch(aDb, 'alice-uid', {
     doc: {
       username: 'Alice', uid: 'alice-uid', text: '', hue: 210, editedAt: null, createdAt: serverTimestamp(),
-      file: {
-        url: `https://teststore.public.blob.vercel-storage.com/uploads/alice-uid/${'d'.repeat(24)}.png`,
-        name: 'x.png', size: 10, type: 'image/png'
-      }
+      file: { url: 'firestore://files/testfile1', fileId: 'testfile1', name: 'x.png', size: 10, type: 'image/png' }
     }
   }, 'alice-uid');
-  await expectOk('blob file message create succeeds', blobMsg.promise);
+  await expectOk('firestore file message create succeeds', fileMsg.promise);
 
   await expectFail('non-participant cannot read DM messages',
     getDocs(collection(cDb, 'rooms', 'dm:alice:bob', 'messages')));

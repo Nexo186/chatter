@@ -145,22 +145,39 @@ function formatSize(bytes) {
   return bytes + ' B';
 }
 
+const fileUrlCache = new Map();
+function resolveFileUrl(file) {
+  if (!file || !file.fileId || !socket || !socket.downloadFile) {
+    return Promise.resolve(file && file.url);
+  }
+  if (fileUrlCache.has(file.fileId)) return Promise.resolve(fileUrlCache.get(file.fileId));
+  return socket.downloadFile(file.fileId)
+    .then((blob) => {
+      const url = URL.createObjectURL(blob);
+      fileUrlCache.set(file.fileId, url);
+      return url;
+    })
+    .catch(() => file.url);
+}
+
 function renderFile(file) {
   const wrap = document.createElement('div');
   wrap.className = 'file-attach';
   if (file.type && file.type.startsWith('image/')) {
     const img = document.createElement('img');
-    img.src = file.url;
     img.alt = file.name || 'image';
     img.loading = 'lazy';
-    img.addEventListener('click', () => window.open(file.url, '_blank'));
+    let openedUrl = null;
+    resolveFileUrl(file).then((u) => { openedUrl = u; img.src = u; });
+    img.addEventListener('click', () => { if (openedUrl) window.open(openedUrl, '_blank', 'noopener'); });
     wrap.appendChild(img);
   } else {
     const a = document.createElement('a');
     a.className = 'file-chip';
-    a.href = file.url;
-    a.target = '_blank';
-    a.rel = 'noopener';
+    a.href = '#';
+    if (file.fileId) a.download = file.name || 'file';
+    else { a.target = '_blank'; a.rel = 'noopener'; }
+    resolveFileUrl(file).then((u) => { if (u) a.href = u; });
     a.textContent = `${file.name || 'file'} · ${formatSize(file.size || 0)}`;
     wrap.appendChild(a);
   }
@@ -175,7 +192,7 @@ async function uploadAndSend(file) {
     const text = msgInput.value.trim();
     socket.emit('message', {
       text,
-      file: { url: info.url, name: info.name, size: info.size, type: info.type }
+      file: { url: info.url, fileId: info.fileId, name: info.name, size: info.size, type: info.type }
     });
     msgInput.value = '';
     msgInput.style.height = 'auto';

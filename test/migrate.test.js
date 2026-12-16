@@ -63,15 +63,9 @@ async function main() {
   admin.initializeApp({ projectId: 'demo-chatter' });
   const firestore = admin.firestore();
   const auth = admin.auth();
-  const blobCalls = [];
-  const blobPut = async ({ pathname, data, contentType }) => {
-    blobCalls.push({ pathname, data: String(data), contentType });
-    return `https://teststore.public.blob.vercel-storage.com/${pathname}`;
-  };
-
-  const summary = await runMigration({ dbPath, uploadDir, firestore, auth, blobPut });
+  const summary = await runMigration({ dbPath, uploadDir, firestore, auth });
   check('migration summary counts', summary.users === 2 && summary.rooms === 3 && summary.messages === 5);
-  check('local file uploaded to blob store', summary.filesUploaded === 1 && summary.filesMissing === 0);
+  check('local file uploaded to firestore chunks', summary.filesUploaded === 1 && summary.filesMissing === 0);
 
   const aliceAuth = await auth.getUserByEmail('legacyalice@users.chatter.app');
   check('imported auth user exists with mapped uid', aliceAuth.uid === 'user_1' && aliceAuth.displayName === 'LegacyAlice');
@@ -93,12 +87,14 @@ async function main() {
     ['1', '2', '3', '4'].every((id) => byId[id]));
   check('legacy guest message keeps null uid', byId['2'] && byId['2'].uid === null && byId['2'].username === 'Dave');
   check('edited flag preserved', byId['3'] && byId['3'].editedAt != null && byId['3'].text === 'edited text');
-  check('file message url rewritten to storage',
-    byId['4'] && byId['4'].file && byId['4'].file.url.includes('abcdef0123456789abcdef01.txt') && !byId['4'].file.url.startsWith('/uploads/'));
-  check('blob upload recorded with expected path+bytes',
-    blobCalls.length === 1
-    && blobCalls[0].pathname === 'uploads/user_2/abcdef0123456789abcdef01.txt'
-    && blobCalls[0].data === 'hello');
+  check('file message url rewritten to firestore chunks',
+    byId['4'] && byId['4'].file && byId['4'].file.fileId === 'abcdef0123456789abcdef01'
+    && byId['4'].file.url === 'firestore://files/abcdef0123456789abcdef01');
+  const fDoc = (await firestore.doc('files/abcdef0123456789abcdef01').get()).data();
+  const fChunks = await firestore.collection('files/abcdef0123456789abcdef01/chunks').get();
+  check('migrated file chunks stored with content',
+    fDoc && fDoc.chunks === 1 && fDoc.uid === 'user_2' && fChunks.size === 1
+    && Buffer.from(fChunks.docs[0].data().data, 'base64').toString() === 'hello');
 
   const dm = (await firestore.doc('rooms/dm:legacyalice:legacybob').get()).data();
   check('DM room imported with participants', dm.type === 'dm' && JSON.stringify(dm.participants) === JSON.stringify(['legacyalice', 'legacybob']));

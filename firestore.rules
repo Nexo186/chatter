@@ -53,11 +53,11 @@ service cloud.firestore {
     function validFile(f) {
       return f == null ? true : (
         f is map
-        && f.keys().hasOnly(['url', 'name', 'size', 'type'])
-        && f.url is string
-        && f.url.matches('https://[a-z0-9-]+\\.public\\.blob\\.vercel-storage\\.com/uploads/' + request.auth.uid + '/[0-9a-f]{24}\\.[a-z0-9]+')
+        && f.keys().hasOnly(['url', 'name', 'size', 'type', 'fileId'])
+        && f.fileId is string
+        && f.url == 'firestore://files/' + f.fileId
         && f.name is string && f.name.size() <= 480
-        && f.size is int && f.size >= 0 && f.size <= 4194304
+        && f.size is int && f.size >= 1 && f.size <= 4194304
         && f.type in [
           'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/x-icon',
           'application/pdf', 'text/plain', 'text/markdown', 'text/csv', 'application/json',
@@ -69,6 +69,9 @@ service cloud.firestore {
           'audio/mpeg', 'audio/wav', 'audio/ogg', 'video/mp4', 'video/webm', 'video/quicktime',
           'application/octet-stream'
         ]
+        && get(/databases/$(database)/documents/files/$(f.fileId)).data.uid == request.auth.uid
+        && get(/databases/$(database)/documents/files/$(f.fileId)).data.size == f.size
+        && get(/databases/$(database)/documents/files/$(f.fileId)).data.type == f.type
       );
     }
 
@@ -212,6 +215,49 @@ service cloud.firestore {
           );
 
         allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      }
+    }
+
+    /* ---------- Files (chunked uploads; Firebase Storage needs Blaze) ---------- */
+    match /files/{fileId} {
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['name', 'size', 'type', 'uid', 'chunks', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.name is string && request.resource.data.name.size() <= 480
+        && request.resource.data.size is int
+        && request.resource.data.size >= 1 && request.resource.data.size <= 4194304
+        && request.resource.data.type in [
+          'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/x-icon',
+          'application/pdf', 'text/plain', 'text/markdown', 'text/csv', 'application/json',
+          'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          'application/zip', 'application/vnd.rar', 'application/x-7z-compressed',
+          'application/x-tar', 'application/gzip',
+          'audio/mpeg', 'audio/wav', 'audio/ogg', 'video/mp4', 'video/webm', 'video/quicktime',
+          'application/octet-stream'
+        ]
+        && request.resource.data.chunks is int
+        && request.resource.data.chunks >= 1 && request.resource.data.chunks <= 8
+        && request.resource.data.size <= request.resource.data.chunks * 524288
+        && request.resource.data.size > (request.resource.data.chunks - 1) * 524288
+        && request.resource.data.createdAt == request.time;
+
+      allow update, delete: if false;
+
+      match /chunks/{n} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && get(/databases/$(database)/documents/files/$(fileId)).data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['index', 'data'])
+          && request.resource.data.index is int
+          && request.resource.data.index >= 0
+          && request.resource.data.index < get(/databases/$(database)/documents/files/$(fileId)).data.chunks
+          && request.resource.data.data is string
+          && request.resource.data.data.size() <= 720000;
+        allow update, delete: if false;
       }
     }
 

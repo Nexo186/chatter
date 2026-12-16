@@ -3,8 +3,8 @@
    uploadFile() helper), so app.js barely changes. Preserves the old behavior:
    accounts (synthetic-email Firebase Auth + username claims), guests
    (anonymous auth + display name), rooms, DMs, presence with 45s freshness,
-   typing, edit/delete, profiles, and 4 MB uploads (via the api/upload
-   function to Vercel Blob — Firebase Storage needs a Blaze billing plan).
+   typing, edit/delete, profiles, and 4 MB uploads (stored chunked in
+   Firestore — Firebase Storage would need a Blaze billing plan).
    The difference: enforcement lives in firestore.rules/storage.rules, and
    guests get a stable per-browser uid — so guest messages can no longer be
    edited by a stranger who merely knows the display name. */
@@ -505,6 +505,7 @@
             text,
             file: file ? {
               url: String(file.url || ''),
+              fileId: String(file.fileId || ''),
               name: take(String(file.name || ''), 120),
               size: Math.max(0, Math.floor(Number(file.size) || 0)),
               type: String(file.type || '')
@@ -606,21 +607,71 @@
       }
     }
 
+    const CHUNK_BYTES = 512 * 1024;
+
+    function bytesToBase64(bytes) {
+      let bin = '';
+      const SLICE = 0x8000;
+      for (let i = 0; i < bytes.length; i += SLICE) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + SLICE));
+      }
+      return btoa(bin);
+    }
+
+    function base64ToBytes(b64) {
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+
+    function randomId(len) {
+      const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+      const bytes = new Uint8Array(len);
+      (window.crypto || globalThis.crypto).getRandomValues(bytes);
+      return [...bytes].map((b) => alphabet[b % alphabet.length]).join('');
+    }
+
     async function uploadFile(file) {
       const ext = String(file.name || '').split('.').pop().toLowerCase();
       if (!ALLOWED_EXT.has(ext)) throw new Error('File type not allowed.');
+      if (!file.size) throw new Error('Empty file.');
       if (file.size > 4 * 1024 * 1024) throw new Error('File too large (max 4 MB).');
       const user = auth.currentUser || (await ensureAnon());
-      if (window.__UPLOAD_OVERRIDE__) return window.__UPLOAD_OVERRIDE__(file, user);
-      const token = await user.getIdToken();
-      const res = await fetch(`/api/upload?name=${encodeURIComponent(file.name)}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: file
+      const type = EXT_TYPES[ext] || 'application/octet-stream';
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const chunks = Math.max(1, Math.ceil(buf.length / CHUNK_BYTES));
+      const fileId = randomId(20);
+      await sdk.setDoc(sdk.doc(db, 'files', fileId), {
+        name: take(String(file.name || ''), 120),
+        size: file.size,
+        type,
+        uid: user.uid,
+        chunks,
+        createdAt: sdk.serverTimestamp()
       });
-      const info = await res.json().catch(() => ({}));
-      if (!res.ok || !info.ok) throw new Error(info.error || 'Upload failed.');
-      return { url: info.url, name: info.name, size: info.size, type: info.type };
+      const writes = [];
+      for (let i = 0; i < chunks; i++) {
+        writes.push(sdk.setDoc(
+          sdk.doc(db, 'files', fileId, 'chunks', String(i)),
+          { index: i, data: bytesToBase64(buf.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES)) }
+        ));
+      }
+      await Promise.all(writes);
+      return { url: `firestore://files/${fileId}`, fileId, name: file.name, size: file.size, type };
+    }
+
+    async function downloadFile(fileId) {
+      const ref = sdk.doc(db, 'files', String(fileId || ''));
+      const meta = await sdk.getDoc(ref);
+      if (!meta.exists()) throw new Error('File not found.');
+      const snap = await sdk.getDocs(sdk.query(sdk.collection(db, 'files', String(fileId), 'chunks'), sdk.orderBy('index')));
+      const parts = snap.docs.map((d) => base64ToBytes(d.data().data));
+      const total = parts.reduce((n, p) => n + p.length, 0);
+      const all = new Uint8Array(total);
+      let off = 0;
+      for (const p of parts) { all.set(p, off); off += p.length; }
+      return new Blob([all], { type: meta.data().type || 'application/octet-stream' });
     }
 
     function ackCall(cb, promise) {
@@ -636,6 +687,7 @@
         bus.emitLocal('connect');
       },
       uploadFile,
+      downloadFile,
       emit(event, payload, ack) {
         if (typeof payload === 'function') {
           ack = payload;

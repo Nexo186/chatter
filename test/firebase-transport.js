@@ -33,12 +33,6 @@ const TRANSPORT_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'tran
 function freshWindow() {
   const window = {
     __FB_SDK__: sdk,
-    __UPLOAD_OVERRIDE__: async (file, user) => ({
-      url: `https://teststore.public.blob.vercel-storage.com/uploads/${user.uid}/${'e'.repeat(24)}.txt`,
-      name: file.name,
-      size: file.size,
-      type: 'text/plain'
-    }),
     FIREBASE_CONFIG: CONFIG,
     location: { hostname: 'localhost' },
     addEventListener() {},
@@ -143,11 +137,17 @@ async function main() {
   try {
     uploadInfo = await A.tr.uploadFile(new File(['hello'], 'note.txt', { type: 'text/plain' }));
   } catch (e) { uploadErr = e; }
-  check('uploadFile returns blob url', !uploadErr && uploadInfo && uploadInfo.url.includes('teststore.public.blob.vercel-storage.com'));
+  check('uploadFile returns firestore file ref', !uploadErr && uploadInfo && typeof uploadInfo.fileId === 'string' && uploadInfo.url === `firestore://files/${uploadInfo.fileId}`);
   if (uploadInfo) {
     await sleep(500); // clear the 334ms spacing window from rapid-three
     A.tr.emit('message', { text: '', file: uploadInfo });
-    check('file message delivered with url', await waitFor(() => B.ev.message.some((m) => m.file && m.file.url === uploadInfo.url)));
+    check('file message delivered with fileId', await waitFor(() => B.ev.message.some((m) => m.file && m.file.fileId === uploadInfo.fileId)));
+    let dlText = null;
+    try {
+      const blob = await B.tr.downloadFile(uploadInfo.fileId);
+      dlText = await blob.text();
+    } catch {}
+    check('downloadFile reassembles uploaded bytes', dlText === 'hello');
   }
 
   let badExtErr = null;
