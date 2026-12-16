@@ -3,7 +3,8 @@
    uploadFile() helper), so app.js barely changes. Preserves the old behavior:
    accounts (synthetic-email Firebase Auth + username claims), guests
    (anonymous auth + display name), rooms, DMs, presence with 45s freshness,
-   typing, edit/delete, profiles, and 4 MB uploads (now Firebase Storage).
+   typing, edit/delete, profiles, and 4 MB uploads (via the api/upload
+   function to Vercel Blob — Firebase Storage needs a Blaze billing plan).
    The difference: enforcement lives in firestore.rules/storage.rules, and
    guests get a stable per-browser uid — so guest messages can no longer be
    edited by a stranger who merely knows the display name. */
@@ -41,13 +42,12 @@
 
   async function loadSdk() {
     if (window.__FB_SDK__) return window.__FB_SDK__;
-    const [app, auth, fs, st] = await Promise.all([
+    const [app, auth, fs] = await Promise.all([
       import(CDN + 'app.js'),
       import(CDN + 'auth.js'),
-      import(CDN + 'firestore.js'),
-      import(CDN + 'storage.js')
+      import(CDN + 'firestore.js')
     ]);
-    return { ...app, ...auth, ...fs, ...st };
+    return { ...app, ...auth, ...fs };
   }
 
   function resolveConfig() {
@@ -94,11 +94,9 @@
     const app = sdk.initializeApp(config, 'chatter-' + Math.random().toString(36).slice(2, 8));
     const auth = sdk.getAuth(app);
     const db = sdk.getFirestore(app);
-    const storage = sdk.getStorage(app);
     if (emulator) {
       sdk.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
       sdk.connectFirestoreEmulator(db, '127.0.0.1', 8080);
-      sdk.connectStorageEmulator(storage, '127.0.0.1', 9199);
     }
     // Wait briefly for persisted auth so the welcome screen can restore a session.
     await Promise.race([
@@ -609,18 +607,20 @@
     }
 
     async function uploadFile(file) {
-      const user = await ensureAnon();
       const ext = String(file.name || '').split('.').pop().toLowerCase();
       if (!ALLOWED_EXT.has(ext)) throw new Error('File type not allowed.');
       if (file.size > 4 * 1024 * 1024) throw new Error('File too large (max 4 MB).');
-      const bytes = new Uint8Array(12);
-      (window.crypto || globalThis.crypto).getRandomValues(bytes);
-      const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-      const ref = sdk.ref(storage, `uploads/${user.uid}/${hex}.${ext}`);
-      const contentType = EXT_TYPES[ext] || 'application/octet-stream';
-      await sdk.uploadBytes(ref, file, { contentType });
-      const url = await sdk.getDownloadURL(ref);
-      return { url, name: file.name, size: file.size, type: contentType };
+      const user = auth.currentUser || (await ensureAnon());
+      if (window.__UPLOAD_OVERRIDE__) return window.__UPLOAD_OVERRIDE__(file, user);
+      const token = await user.getIdToken();
+      const res = await fetch(`/api/upload?name=${encodeURIComponent(file.name)}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: file
+      });
+      const info = await res.json().catch(() => ({}));
+      if (!res.ok || !info.ok) throw new Error(info.error || 'Upload failed.');
+      return { url: info.url, name: info.name, size: info.size, type: info.type };
     }
 
     function ackCall(cb, promise) {

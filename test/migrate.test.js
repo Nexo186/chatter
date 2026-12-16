@@ -6,8 +6,6 @@
    password check is fake), so this proves import acceptance and data shape;
    actual legacy-password login is verified by STANDARD_SCRYPT construction
    and must be smoke-tested once on a real project. */
-process.env.STORAGE_EMULATOR_HOST = process.env.STORAGE_EMULATOR_HOST || 'http://127.0.0.1:9199';
-
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -65,11 +63,15 @@ async function main() {
   admin.initializeApp({ projectId: 'demo-chatter' });
   const firestore = admin.firestore();
   const auth = admin.auth();
-  const bucket = admin.storage().bucket('demo-chatter.appspot.com');
+  const blobCalls = [];
+  const blobPut = async ({ pathname, data, contentType }) => {
+    blobCalls.push({ pathname, data: String(data), contentType });
+    return `https://teststore.public.blob.vercel-storage.com/${pathname}`;
+  };
 
-  const summary = await runMigration({ dbPath, uploadDir, firestore, auth, bucket });
+  const summary = await runMigration({ dbPath, uploadDir, firestore, auth, blobPut });
   check('migration summary counts', summary.users === 2 && summary.rooms === 3 && summary.messages === 5);
-  check('local file uploaded to storage', summary.filesUploaded === 1 && summary.filesMissing === 0);
+  check('local file uploaded to blob store', summary.filesUploaded === 1 && summary.filesMissing === 0);
 
   const aliceAuth = await auth.getUserByEmail('legacyalice@users.chatter.app');
   check('imported auth user exists with mapped uid', aliceAuth.uid === 'user_1' && aliceAuth.displayName === 'LegacyAlice');
@@ -93,8 +95,10 @@ async function main() {
   check('edited flag preserved', byId['3'] && byId['3'].editedAt != null && byId['3'].text === 'edited text');
   check('file message url rewritten to storage',
     byId['4'] && byId['4'].file && byId['4'].file.url.includes('abcdef0123456789abcdef01.txt') && !byId['4'].file.url.startsWith('/uploads/'));
-  const [exists] = await bucket.file('uploads/user_2/abcdef0123456789abcdef01.txt').exists();
-  check('uploaded object exists in storage bucket', exists === true);
+  check('blob upload recorded with expected path+bytes',
+    blobCalls.length === 1
+    && blobCalls[0].pathname === 'uploads/user_2/abcdef0123456789abcdef01.txt'
+    && blobCalls[0].data === 'hello');
 
   const dm = (await firestore.doc('rooms/dm:legacyalice:legacybob').get()).data();
   check('DM room imported with participants', dm.type === 'dm' && JSON.stringify(dm.participants) === JSON.stringify(['legacyalice', 'legacybob']));

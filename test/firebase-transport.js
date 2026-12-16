@@ -33,6 +33,12 @@ const TRANSPORT_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'tran
 function freshWindow() {
   const window = {
     __FB_SDK__: sdk,
+    __UPLOAD_OVERRIDE__: async (file, user) => ({
+      url: `https://teststore.public.blob.vercel-storage.com/uploads/${user.uid}/${'e'.repeat(24)}.txt`,
+      name: file.name,
+      size: file.size,
+      type: 'text/plain'
+    }),
     FIREBASE_CONFIG: CONFIG,
     location: { hostname: 'localhost' },
     addEventListener() {},
@@ -137,7 +143,7 @@ async function main() {
   try {
     uploadInfo = await A.tr.uploadFile(new File(['hello'], 'note.txt', { type: 'text/plain' }));
   } catch (e) { uploadErr = e; }
-  check('uploadFile returns storage url', !uploadErr && uploadInfo && uploadInfo.url.includes('/v0/b/') && uploadInfo.url.includes('uploads%2F'));
+  check('uploadFile returns blob url', !uploadErr && uploadInfo && uploadInfo.url.includes('teststore.public.blob.vercel-storage.com'));
   if (uploadInfo) {
     await sleep(500); // clear the 334ms spacing window from rapid-three
     A.tr.emit('message', { text: '', file: uploadInfo });

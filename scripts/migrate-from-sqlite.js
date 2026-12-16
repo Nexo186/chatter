@@ -2,7 +2,7 @@
  *
  * Usage (against a real project):
  *   GOOGLE_APPLICATION_CREDENTIALS=./service-account.json \
- *   FIREBASE_PROJECT_ID=my-project STORAGE_BUCKET=my-project.appspot.com \
+ *   BLOB_READ_WRITE_TOKEN=vercel_blob_rw_... \
  *   node scripts/migrate-from-sqlite.js [path/to/chat.db] [--upload-dir=uploads]
  *
  * Against the emulators (used by test/migrate.test.js) pass initialized
@@ -21,7 +21,7 @@ const { Timestamp, FieldValue } = require('firebase-admin/firestore');
 
 const synthEmail = (lowerName) => `${lowerName}@users.chatter.app`;
 
-async function runMigration({ dbPath, uploadDir, firestore, auth, bucket }) {
+async function runMigration({ dbPath, uploadDir, firestore, auth, blobPut }) {
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(dbPath, { readOnly: true });
   const summary = { users: 0, rooms: 0, messages: 0, filesUploaded: 0, filesMissing: 0 };
@@ -124,7 +124,7 @@ async function runMigration({ dbPath, uploadDir, firestore, auth, bucket }) {
     await put(firestore.doc(`users/${uidOf(b.id)}/dms/${a.username.toLowerCase()}`), { room: roomId, with: a.username });
   }
 
-  // --- Messages (uploading local attachment files to Storage) ---
+  // --- Messages (uploading local attachment files to Blob) ---
   for (const m of msgs) {
     const roomId = String(m.room).toLowerCase();
     let file = null;
@@ -136,9 +136,12 @@ async function runMigration({ dbPath, uploadDir, firestore, auth, bucket }) {
       const localPath = path.join(uploadDir || 'uploads', base);
       if (fs.existsSync(localPath)) {
         const ownerUid = m.sender_id != null ? uidOf(m.sender_id) : 'legacy';
-        const dest = bucket.file(`uploads/${ownerUid}/${base}`);
-        await dest.save(fs.readFileSync(localPath), { contentType: String(file.type || 'application/octet-stream') });
-        file = { ...file, url: dest.publicUrl() };
+        const url = await blobPut({
+          pathname: `uploads/${ownerUid}/${base}`,
+          data: fs.readFileSync(localPath),
+          contentType: String(file.type || 'application/octet-stream')
+        });
+        file = { ...file, url };
         summary.filesUploaded++;
       } else {
         summary.filesMissing++;
@@ -169,16 +172,17 @@ async function main() {
 
   const admin = require('firebase-admin');
   if (!admin.apps.length) admin.initializeApp();
-  const projectId = process.env.FIREBASE_PROJECT_ID || admin.app().options.projectId;
-  const bucketName = process.env.STORAGE_BUCKET || `${projectId}.appspot.com`;
+  const { put } = require('@vercel/blob');
+  const blobPut = async ({ pathname, data, contentType }) =>
+    (await put(pathname, data, { access: 'public', contentType })).url;
   const summary = await runMigration({
     dbPath,
     uploadDir,
     firestore: admin.firestore(),
     auth: admin.auth(),
-    bucket: admin.storage().bucket(bucketName)
+    blobPut
   });
-  console.log(JSON.stringify({ ok: true, dbPath, projectId, bucketName, summary }, null, 2));
+  console.log(JSON.stringify({ ok: true, dbPath, summary }, null, 2));
 }
 
 if (require.main === module) {

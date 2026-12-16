@@ -9,7 +9,6 @@ const {
   doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
   writeBatch, serverTimestamp, Timestamp
 } = require('firebase/firestore');
-const { ref, uploadBytes, getDownloadURL } = require('firebase/storage');
 
 const results = [];
 function check(name, ok) {
@@ -27,8 +26,7 @@ async function expectOk(name, promise) {
 async function main() {
   const testEnv = await initializeTestEnvironment({
     projectId: 'demo-chatter',
-    firestore: { rules: fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf8') },
-    storage: { rules: fs.readFileSync(path.join(__dirname, '..', 'storage.rules'), 'utf8') }
+    firestore: { rules: fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf8') }
   });
   await testEnv.clearFirestore();
 
@@ -98,10 +96,22 @@ async function main() {
   const foreign = postBatch(aDb, 'alice-uid', {
     doc: {
       username: 'Alice', uid: 'alice-uid', text: '', hue: 210, editedAt: null, createdAt: serverTimestamp(),
-      file: { url: 'https://otherstore.public.blob.vercel-storage.com/junk/x.png', name: 'x.png', size: 1, type: 'image/png' }
+      file: { url: 'https://evil.example.com/x.png', name: 'x.png', size: 1, type: 'image/png' }
     }
   }, 'alice-uid');
-  await expectFail('foreign blob url attachment rejected', foreign.promise);
+  await expectFail('foreign url attachment rejected', foreign.promise);
+
+  await new Promise((r) => setTimeout(r, 400)); // spacing window from first stamp
+  const blobMsg = postBatch(aDb, 'alice-uid', {
+    doc: {
+      username: 'Alice', uid: 'alice-uid', text: '', hue: 210, editedAt: null, createdAt: serverTimestamp(),
+      file: {
+        url: `https://teststore.public.blob.vercel-storage.com/uploads/alice-uid/${'d'.repeat(24)}.png`,
+        name: 'x.png', size: 10, type: 'image/png'
+      }
+    }
+  }, 'alice-uid');
+  await expectOk('blob file message create succeeds', blobMsg.promise);
 
   await expectFail('non-participant cannot read DM messages',
     getDocs(collection(cDb, 'rooms', 'dm:alice:bob', 'messages')));
@@ -129,21 +139,6 @@ async function main() {
 
   await expectFail('cannot read another user DM index', getDoc(doc(aDb, 'users', 'bob-uid', 'dms', 'alice')));
   await expectOk('owner can read own DM index', getDoc(doc(bDb, 'users', 'bob-uid', 'dms', 'alice')));
-
-  const aStore = alice.storage();
-  const bStore = bob.storage();
-  const anonStore = anon.storage();
-  const goodName = `${'a'.repeat(24)}.txt`;
-  await expectOk('storage upload to own path succeeds',
-    uploadBytes(ref(aStore, `uploads/alice-uid/${goodName}`), new Uint8Array([104, 105]), { contentType: 'text/plain' }));
-  await expectFail('storage upload to other user path rejected',
-    uploadBytes(ref(bStore, `uploads/alice-uid/${goodName}`), new Uint8Array([104, 105]), { contentType: 'text/plain' }));
-  await expectFail('storage upload with disallowed content type rejected',
-    uploadBytes(ref(aStore, `uploads/alice-uid/${'b'.repeat(24)}.html`), new Uint8Array([104, 105]), { contentType: 'text/html' }));
-  await expectFail('storage upload over 4 MB rejected',
-    uploadBytes(ref(aStore, `uploads/alice-uid/${'c'.repeat(24)}.txt`), new Uint8Array(4 * 1024 * 1024 + 1), { contentType: 'text/plain' }));
-  await expectFail('unauthenticated storage read rejected',
-    getDownloadURL(ref(anonStore, `uploads/alice-uid/${goodName}`)));
 
   await testEnv.cleanup();
 

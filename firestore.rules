@@ -55,7 +55,7 @@ service cloud.firestore {
         f is map
         && f.keys().hasOnly(['url', 'name', 'size', 'type'])
         && f.url is string
-        && f.url.matches('.*/v0/b/[^/]+/o/uploads%2F' + request.auth.uid + '%2F[0-9a-f]{24}\\.[a-z0-9]+.*')
+        && f.url.matches('https://[a-z0-9-]+\\.public\\.blob\\.vercel-storage\\.com/uploads/' + request.auth.uid + '/[0-9a-f]{24}\\.[a-z0-9]+')
         && f.name is string && f.name.size() <= 480
         && f.size is int && f.size >= 0 && f.size <= 4194304
         && f.type in [
