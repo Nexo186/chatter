@@ -13,9 +13,14 @@
     "test:smoke": "node test/smoke.js"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
     "@firebase/rules-unit-testing": "^3.0.4",
     "firebase": "^10.14.1",
     "firebase-admin": "^12.7.0",
     "firebase-tools": "^13.35.1"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0"
   }
 }

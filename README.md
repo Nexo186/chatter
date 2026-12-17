@@ -110,10 +110,32 @@ After migrating, smoke-test one legacy account login on the real project (the Au
 - Changing a password does not sign out sessions on other devices (that needs a callable Cloud Function with the Admin SDK — a possible future addition).
 - Guest identity persists per browser (anonymous uid) rather than per display name: a guest's messages can't be edited by a stranger, but also can't be resumed from a different browser.
 
+## Android app
+
+Chatter ships as a Capacitor-wrapped Android app — same web code and Firebase backend in a native shell (package `com.nex186.chatter`, compile/target SDK 37).
+
+Build a signed release:
+
+```bash
+npm install
+npx cap sync android
+cd android
+gradlew.bat bundleRelease     # Windows; ./gradlew bundleRelease on macOS/Linux
+```
+
+Prerequisites: Node 18+, JDK 21, Android SDK Platform 37 + Build-Tools 37 (`ANDROID_HOME` pointing at your SDK). Outputs: `android/app/build/outputs/bundle/release/app-release.aab` for the Play Store, and `app-release.apk` for sideload testing on a phone.
+
+Release signing uses `android/release.jks` + `android/keystore.properties` (both gitignored; credentials are in the local `release-signing.txt`). Back up the keystore file and password somewhere safe — losing them means you can never update the published app. Enroll in **Play App Signing** when uploading.
+
+Publishing checklist (Play Console): create the app with package `com.nex186.chatter` → upload the AAB → store listing using `store-assets/` (512px icon, feature graphic; add phone screenshots from the APK) → privacy policy URL `https://chatter-8cbc2.web.app/privacy` → Data safety form (account identifiers, messages/files and device identifiers collected by Firebase for app functionality; no ads, no data sale).
+
 ## Project layout
 
 ```
 public/            Frontend (vanilla JS; transport.js is the Firebase layer; firebase-config.js holds project config)
+android/           Capacitor Android project (release signing via gitignored keystore.properties)
+capacitor.config.js  Android shell config (appId, webDir)
+store-assets/      Play Store graphics (icon-512, feature graphic)
 firestore.rules    Firestore security rules (authz, validation, spacing)
 firebase.json      Emulator configuration
 scripts/

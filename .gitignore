@@ -14,3 +14,10 @@ storage-debug.log*
 ui-debug.log*
 service-account*.json
 firebase-adminsdk*.json
+
+# Android signing secrets (never commit)
+*.jks
+*.keystore
+keystore.properties
+release-signing.txt
+android/local.properties
