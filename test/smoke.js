@@ -36,6 +36,7 @@ async function main() {
   results.push(['index has no backend api calls', !idx.text.includes('/api/')]);
   results.push(['index has profile modal markup', idx.text.includes('profile-overlay')]);
   results.push(['index has emoji picker markup', idx.text.includes('emoji-picker')]);
+  results.push(['index has android download link', idx.text.includes('apk-download')]);
   const files = ['/transport.js', '/firebase-config.js', '/emoji.js', '/app.js', '/style.css'];
   for (const f of files) {
     const r = await get(f);

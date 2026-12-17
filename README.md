@@ -123,7 +123,7 @@ cd android
 gradlew.bat bundleRelease     # Windows; ./gradlew bundleRelease on macOS/Linux
 ```
 
-Prerequisites: Node 18+, JDK 21, Android SDK Platform 37 + Build-Tools 37 (`ANDROID_HOME` pointing at your SDK). Outputs: `android/app/build/outputs/bundle/release/app-release.aab` for the Play Store, and `app-release.apk` for sideload testing on a phone.
+Prerequisites: Node 18+, JDK 21, Android SDK Platform 37 + Build-Tools 37 (`ANDROID_HOME` pointing at your SDK). Outputs: `android/app/build/outputs/apk/release/app-release.apk` for sideload/GitHub Release distribution (the `.aab` bundle is also produced by `bundleRelease` if you ever want store distribution).
 
 Release signing uses `android/release.jks` + `android/keystore.properties` (both gitignored; credentials are in the local `release-signing.txt`). Back up the keystore file and password somewhere safe — losing them means you can never update the published app. Enroll in **Play App Signing** when uploading.
 

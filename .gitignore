@@ -21,3 +21,4 @@ firebase-adminsdk*.json
 keystore.properties
 release-signing.txt
 android/local.properties
+public/chatter.apk
