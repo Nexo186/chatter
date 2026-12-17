@@ -125,9 +125,9 @@ gradlew.bat bundleRelease     # Windows; ./gradlew bundleRelease on macOS/Linux
 
 Prerequisites: Node 18+, JDK 21, Android SDK Platform 37 + Build-Tools 37 (`ANDROID_HOME` pointing at your SDK). Outputs: `android/app/build/outputs/apk/release/app-release.apk` for sideload/GitHub Release distribution (the `.aab` bundle is also produced by `bundleRelease` if you ever want store distribution).
 
-Release signing uses `android/release.jks` + `android/keystore.properties` (both gitignored; credentials are in the local `release-signing.txt`). Back up the keystore file and password somewhere safe — losing them means you can never update the published app. Enroll in **Play App Signing** when uploading.
+Release signing uses `android/release.jks` + `android/keystore.properties` (both gitignored; credentials are in the local `release-signing.txt`). Back up the keystore file and password somewhere safe — losing them means future APKs won't install as updates over the published one.
 
-Publishing checklist (Play Console): create the app with package `com.nex186.chatter` → upload the AAB → store listing using `store-assets/` (512px icon, feature graphic; add phone screenshots from the APK) → privacy policy URL `https://chatter-8cbc2.web.app/privacy` → Data safety form (account identifiers, messages/files and device identifiers collected by Firebase for app functionality; no ads, no data sale).
+Distribution is a direct APK download (no Play Store — note Firebase Hosting on the free Spark plan refuses to serve `.apk` executables): publish `app-release.apk` as a GitHub Release asset named `chatter.apk` (e.g. `gh release create v1.0.0 --title "Chatter v1.0.0" android/app/build/outputs/apk/release/app-release.apk#chatter.apk`), and the website's **Download for Android** button links to `releases/latest/download/chatter.apk`. Bump `versionCode`/`versionName` in `android/app/build.gradle` for each release.
 
 ## Project layout
 
@@ -135,7 +135,7 @@ Publishing checklist (Play Console): create the app with package `com.nex186.cha
 public/            Frontend (vanilla JS; transport.js is the Firebase layer; firebase-config.js holds project config)
 android/           Capacitor Android project (release signing via gitignored keystore.properties)
 capacitor.config.js  Android shell config (appId, webDir)
-store-assets/      Play Store graphics (icon-512, feature graphic)
+store-assets/      App graphics (icon-512, feature graphic)
 firestore.rules    Firestore security rules (authz, validation, spacing)
 firebase.json      Emulator configuration
 scripts/
